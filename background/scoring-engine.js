@@ -44,9 +44,11 @@ import { DownloadBlacklist } from './download-blacklist.js';
 import { UrlUtils } from '../utils/url-utils.js';
 import { TrustedPlatforms } from '../utils/trusted-platforms.js';
 import { TrustedDownloadHosts } from '../utils/trusted-download-hosts.js';
+import { scoreHtml } from './model2-tfidf.js';
 import {
   SCORE_THRESHOLD, SCORE_RULE_1, SCORE_RULE_2_HIGH, SCORE_RULE_2_LOW,
   SCORE_RULE_3, SCORE_RULE_5, SCORE_RULE_5_PARTIAL, RISK_LEVEL,
+  SCORE_MODEL, MODEL_SCORE_THRESHOLD,
   SCORE_RULE_4A_SAME_PAGE, SCORE_RULE_4A_DEAD_LINK,
   SCORE_RULE_4A_DOWNLOAD_LINK_BONUS,
   SCORE_RULE_4B_DOWNLOAD_BTN, SCORE_RULE_4B_ARCHIVE_LINK,
@@ -160,7 +162,7 @@ export class ScoringEngine {
   static async evaluateSync(ctx, settings = null) {
     const {
       url, domain, textSignals, icpStrings, hasIcpGovLink,
-      linkMetrics, downloadState, pageMetrics, title, brandSignals
+      linkMetrics, downloadState, pageMetrics, title, brandSignals, htmlSource
     } = ctx;
 
 
@@ -255,12 +257,42 @@ export class ScoringEngine {
       result2 = resolveSetting('rule2Enabled', true) ? await this._evaluateRule2(downloadState, linkMetrics, existingScore, result1.matchedEntry, ctx.resourceGraph || null) : { score: 0, triggered: false, status: 'disabled', detail: '规则二已关闭', detailCN: '下载检测: 已关闭', fileName: null, proactiveHits: 0, proactiveScore: 0, reactiveTriggered: false };
     }
 
+    // 规则六：model2 TF-IDF 银狐识别（纯本地推理，不联网、不上传页面）
+    let resultModel;
+    if (isConfirmedOfficial || !htmlSource) {
+      resultModel = {
+        score: 0, triggered: false, status: 'pass',
+        detail: '官方网站或无HTML源码，跳过模型检测',
+        detailCN: '模型检测: 官方网站/无源码'
+      };
+    } else {
+      try {
+        const modelOut = await scoreHtml(htmlSource);
+        const threshold = MODEL_SCORE_THRESHOLD;
+        const hit = modelOut.score >= threshold;
+        resultModel = {
+          score: hit ? SCORE_MODEL : 0,
+          triggered: hit,
+          status: 'pass',
+          detail: `model2 TF-IDF 概率=${modelOut.score.toFixed(4)} 阈值=${threshold}`,
+          detailCN: `模型检测: 概率=${modelOut.score.toFixed(4)}${hit ? `，命中 +${SCORE_MODEL}` : '，未命中'}`,
+          modelScore: modelOut.score
+        };
+      } catch (e) {
+        resultModel = {
+          score: 0, triggered: false, status: 'error',
+          detail: `模型推理失败: ${e.message}`,
+          detailCN: '模型检测: 推理失败'
+        };
+      }
+    }
+
     // 域名年龄：从缓存读取（不发起网络请求），供异步阶段复用
     const domainAgeResultCached = WhoisClient.getCached(domain);
 
     // 初步总分（不含域名年龄加减分）
     const preliminaryScore = result1.score + result2.score + result3.score +
-      result4.score + result5.score;
+      result4.score + result5.score + resultModel.score;
 
     // 基于缓存快速计算（如果缓存命中）
     let domainAgeResult = { score: 0, triggered: false, status: 'pass', detail: '', detailCN: '域名年龄: 等待查询', creationDays: -1 };
@@ -324,6 +356,7 @@ export class ScoringEngine {
       riskLevel: isSuspicious ? RISK_LEVEL.WARNING : RISK_LEVEL.SAFE,
       breakdown: {
         rule1: result1, rule2: result2, rule3: result3, rule4: result4, rule5: result5,
+        model: resultModel,
         domainAge: domainAgeResult, ageBonus: ageBonusResult
       },
       matchedEntry: result1.matchedEntry || null,

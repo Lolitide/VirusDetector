@@ -1157,6 +1157,8 @@
       icpStrings: icpStrings, pageMetrics: pageMetrics, linkMetrics: linkMetrics,
       hasIcpGovLink: hasIcpGovLink, textSignals: textSignals, resourceData: resourceData,
       needsDetection: needsDetection,
+      // 模型输入：仅在扩展本地推理，不落盘、不外传；SW 分析完即弃
+      htmlSource: safeCollect(function() { return document.documentElement.outerHTML.substring(0, 60000); }, ''),
       // 规则一联动派生指标（仅计数/密度，不含页面正文，符合隐私约束）
       brandSignals: {
         downloadIntentWords: kwHitCount,
@@ -1270,6 +1272,8 @@
             textSignals: safeCollect(function() { return collectTextSignals(bodyText); }, null),
             resourceData: safeCollect(function() { return collectResourceData(); }, null),
             needsDetection: needsDetection2,
+            // 模型输入：仅在扩展本地推理，不落盘、不外传
+            htmlSource: safeCollect(function() { return document.documentElement.outerHTML.substring(0, 60000); }, ''),
             // 规则一联动派生指标（仅计数/密度，不含页面正文）
             brandSignals: {
               downloadIntentWords: kwHits,

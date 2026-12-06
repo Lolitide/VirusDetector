@@ -490,6 +490,9 @@ const _gateTimeouts = new Map();
 /** 预评估阶段的 Whois Promise（内存缓存，不可序列化到 storage）：tabId → Promise */
 const _whoisPromises = new Map();
 
+/** 模型输入 HTML（仅内存暂存，不写 storage，随标签页生命周期清理）：tabId → string */
+const _htmlSourceByTab = new Map();
+
 function scheduleGateTimeout(tabId, domain) {
   // 先清除已有超时
   cancelGateTimeout(tabId);
@@ -1679,7 +1682,8 @@ async function analyzePage(tabId, url, domain, pageMetrics, linkMetrics) {
     linkMetrics: linkMetrics || tabState.linkMetrics || null,
     downloadState: tabState.downloadState || { hasDownloadedArchive: false },
     pageMetrics: pageMetrics || tabState.pageMetrics || null,
-    resourceGraph: resourceGraph
+    resourceGraph: resourceGraph,
+    htmlSource: _htmlSourceByTab.get(tabId) || ''
   };
 
   // 运行评分引擎（两阶段：同步首屏 + Whois异步补充）
@@ -1746,7 +1750,8 @@ async function analyzePage(tabId, url, domain, pageMetrics, linkMetrics) {
         hasIcpGovLink: tabState.hasIcpGovLink || false,
         linkMetrics: tabState.linkMetrics || null,
         downloadState: tabState.downloadState || { hasDownloadedArchive: false },
-        pageMetrics: tabState.pageMetrics || null
+        pageMetrics: tabState.pageMetrics || null,
+        htmlSource: _htmlSourceByTab.get(tabId) || ''
       };
 
       ScoringEngine.evaluateDomainAgePart(
@@ -1775,7 +1780,8 @@ async function analyzePage(tabId, url, domain, pageMetrics, linkMetrics) {
               hasIcpGovLink: ctxSnapshot.hasIcpGovLink,
               linkMetrics: ctxSnapshot.linkMetrics,
               downloadState: ctxSnapshot.downloadState,
-              pageMetrics: ctxSnapshot.pageMetrics
+              pageMetrics: ctxSnapshot.pageMetrics,
+              htmlSource: ctxSnapshot.htmlSource
             }, settings);
             if (refreshed && typeof refreshed.totalScore === 'number') {
               // 重评结果已含域名年龄与规则三/五联动 → 直接应用（跳过旧 whoisResult 的分数）
@@ -2437,7 +2443,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     case MSG_TYPES.PAGE_ANALYSIS_RESULT: {
       const tabId = sender.tab ? sender.tab.id : null;
       if (!tabId) { sendResponse({ received: false }); return false; }
-      const { url, domain, icpStrings, textSignals, pageMetrics, linkMetrics, hasIcpGovLink, needsDetection, title, brandSignals } = message.payload;
+      const { url, domain, icpStrings, textSignals, pageMetrics, linkMetrics, hasIcpGovLink, needsDetection, title, brandSignals, htmlSource } = message.payload;
 
       // 竞态条件防护：校验 content script 所在标签页的当前 URL 是否与采集数据的域名一致
       // 若用户已导航到其他页面，则丢弃此消息（旧页面的数据不应污染新页面的检测结果）
@@ -2469,6 +2475,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         // 存储规则一联动信号：页面 title + 下载意图派生指标（仅计数，不含正文）
         if (title) ts.title = String(title).substring(0, 200);
         if (brandSignals) ts.brandSignals = brandSignals;
+        // 模型输入只进内存、不进 storage（避免占用配额，且用完不落盘）
+        if (htmlSource) _htmlSourceByTab.set(tabId, String(htmlSource).substring(0, 60000));
         // 存储 Resource Resolver 数据
         if (message.payload.resourceData) {
           ts._resourceData = message.payload.resourceData;
@@ -3008,6 +3016,7 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
   _authenticationTabs.delete(tabId);
   cancelGateTimeout(tabId);
   _whoisPromises.delete(tabId);
+  _htmlSourceByTab.delete(tabId);
 });
 
 // 标签页替换清理（如 prerender 激活、会话恢复时 tabId 变化）
@@ -3025,6 +3034,9 @@ chrome.tabs.onReplaced.addListener((addedTabId, removedTabId) => {
   _authenticationTabs.delete(removedTabId);
   cancelGateTimeout(removedTabId);
   _whoisPromises.delete(removedTabId);
+  const movedHtml = _htmlSourceByTab.get(removedTabId);
+  if (movedHtml) _htmlSourceByTab.set(addedTabId, movedHtml);
+  _htmlSourceByTab.delete(removedTabId);
 });
 
 // 安装/更新
