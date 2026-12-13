@@ -21,7 +21,7 @@
  * 注意：更新检测以 chrome.runtime.getManifest().version 为唯一真源，不依赖此常量；
  * 发版时仍需同步修改此处 + manifest.json + README（本常量已与 manifest 脱节过一次，见 v2.5.1）。
  */
-export const VERSION = '3.0.0';
+export const VERSION = '3.0.1';
 
 // ==================== 评分体系 ====================
 /** 触发警告的总分阈值（注入拦截 + 警告窗口 + 图标变红） */
@@ -65,6 +65,10 @@ export const SCORE_RULE_4B_ARCHIVE_LINK = 10;   // 规则四B-b附加 文件是�
 
 export const SCORE_RULE_5 = 30;              // 规则五：代码工程化 — 高度可疑（强信号≥2）
 export const SCORE_RULE_5_PARTIAL = 20;      // 规则五：代码工程化 — 中度可疑（强信号≥1且总信号≥2）
+
+// 规则六：model2 TF-IDF 银狐识别（本地推理，不联网）
+export const SCORE_MODEL = 60;               // 模型概率达阈值时加分
+export const MODEL_SCORE_THRESHOLD = 0.5;    // 模型判定阈值
 
 // 规则二触发阈值：域名嫌疑分达到此值才给高分
 export const RULE_2_DOMAIN_SUSPICION_THRESHOLD = 30;

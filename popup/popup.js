@@ -77,6 +77,7 @@ import {
       rule1: $('detail-rule1'), rule2: $('detail-rule2'),
       rule3: $('detail-rule3'), rule4: $('detail-rule4'),
       rule5: $('detail-rule5'),
+      model: $('detail-model'),
       domainAge: $('detail-domainAge'), ageBonus: $('detail-ageBonus')
     }
   };
